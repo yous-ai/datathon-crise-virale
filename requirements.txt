@@ -1,0 +1,12 @@
+pandas
+openpyxl
+pyarrow
+matplotlib
+plotly
+python-dotenv
+langchain
+langchain-anthropic
+langchain-google-genai
+langgraph
+python-pptx
+pytest
