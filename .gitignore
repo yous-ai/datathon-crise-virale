@@ -1,0 +1,7 @@
+Dataset.zip
+.env
+__pycache__/
+outputs/cache.parquet
+.superpowers/
+*.pyc
+.ipynb_checkpoints/
