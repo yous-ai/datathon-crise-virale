@@ -1,4 +1,4 @@
-"""Reusable analysis functions — Axe 1 : Propagation, Axe 2 : Acteurs.
+"""Reusable analysis functions — Axe 1 : Propagation, Axe 2 : Acteurs, Axe 3 : Narratifs.
 
 Each function is pure: it takes the corpus DataFrame (see
 ``src.data_loader.load_corpus``) and returns a DataFrame, Series, or dict.
@@ -426,3 +426,276 @@ def categorize_account(profile: dict) -> str:
     if posts_in_corpus >= CATEGORY_MILITANT_MIN_POSTS:
         return "militant/communauté"
     return "anonyme"
+
+
+# ---------------------------------------------------------------------------
+# Axe 3 : Narratifs
+# ---------------------------------------------------------------------------
+
+# Keyword/phrase dictionaries, refined empirically against the corpus (see
+# outputs/findings/narratifs.md, section "Méthode & dictionnaires", for the
+# reading that produced these lists and what was adjusted).
+#
+# All entries are matched against ``message_normalizer`` (lowercase, accents
+# stripped, punctuation spaced — see src/data_loader.py), so every entry here
+# is written lowercase and accent-free. Plain strings are matched as
+# substrings; entries starting with ``\b`` are matched as regex (used only
+# where a plain substring would false-positive on an unrelated word — e.g.
+# "gele"/"geler" ("frozen"/"to freeze", i.e. the suspended fund) as a bare
+# substring matches inside the very frequent handle "regelegorila" whenever
+# that account is @-mentioned, since message_normalizer keeps handles
+# contiguous; "\bsuspend"/"\bsuspension" get the same treatment defensively,
+# though no collision was found for them in this corpus).
+NARRATIVES: dict[str, list[str]] = {
+    # "It's cronyism / favoritism, not merit" — the accusation that Ultia
+    # (and the CNC jury more broadly) favors friends/allies, framed as a
+    # scandal/corruption/scam.
+    "copinage_favoritisme": [
+        "copinage",
+        "favoritisme",
+        "entre soi",
+        "cooptation",
+        "clientelisme",
+        "nepotisme",
+        "copains",
+        "potes",
+        "piston",
+        "scandale",
+        "corruption",
+        "detournement",
+        "arnaque",
+        "combine",
+    ],
+    # "It's censorship / political discrimination" — framing the exclusion
+    # of "extreme droite" projects as illegitimate discrimination, a breach
+    # of neutrality/impartiality, or bias.
+    "censure_discrimination": [
+        "extreme droite",
+        "discrimination",
+        "neutralite",
+        "impartial",
+        "liberte d expression",
+        "censure",
+        "partial",
+        "parti pris",
+        "biais",
+    ],
+    # Defense of Ultia as a target of harassment/threats, and the
+    # meta-debate about whether invoking harassment is itself legitimate.
+    "defense_ultia_harcelement": [
+        "harcelement",
+        "harcele",
+        "har * element",  # censored spelling seen in the corpus ("har*element")
+        "menace",
+        "victime",
+        "cyberharcelement",
+        "cyber harcelement",
+    ],
+    # Public-money framing: taxpayer funding, subsidies, amounts, taxes —
+    # "our money is being spent/misspent".
+    "argent_public": [
+        "argent public",
+        "contribuable",
+        "subvention",
+        "millions d euros",
+        "impot",
+        "taxe",
+        "argent des francais",
+        "financ",  # stem for financer/finance/financement/financé...
+    ],
+    # Explicit defense of the CNC's decision/institution as having acted
+    # correctly — a genuinely thin narrative in this corpus (most institution
+    # talk is critical), kept as its own axis per the brief rather than
+    # folded into another bucket, since it answers a distinct question
+    # ("did anyone say the CNC did the right thing?").
+    "defense_cnc_institution": [
+        "cnc a bien fait",
+        "cnc a raison",
+        "cnc a agi",
+        "reaction normale",
+        "defendre le cnc",
+        "proteger le cnc",
+        "cnc doit etre impartial",
+        "soutenir le cnc",
+        "cnc a eu raison",
+    ],
+    # The April wave: suspension/freezing of the "Fonds d'aide à la création
+    # sur les plateformes sociales" (ex-CNC Talent), 8-10 April.
+    "suspension_fonds": [
+        r"\bsuspend",
+        r"\bsuspension",
+        r"\bgele\b",
+        r"\bgeler\b",
+        "fonds d aide",
+    ],
+}
+
+
+def tag_narratives(df: pd.DataFrame) -> pd.DataFrame:
+    """Copy of ``df`` with one boolean column per narrative, plus ``narr_aucun``.
+
+    Matches each narrative's keyword list (see ``NARRATIVES``) against
+    ``message_normalizer`` as a case-sensitive substring search (the column
+    is already lowercased) — except entries starting with ``\\b``, which are
+    matched as a word-boundary regex to avoid false positives on unrelated
+    words/handles (see ``NARRATIVES`` docstring above). A post can match
+    several narratives (``narr_<name>`` columns are independent booleans,
+    not mutually exclusive); ``narr_aucun`` is True only for posts matching
+    none of them.
+
+    Returns:
+        A copy of ``df`` with added columns ``narr_<name>`` for each key in
+        ``NARRATIVES``, plus ``narr_aucun``.
+    """
+    result = df.copy()
+    text = df["message_normalizer"].fillna("")
+
+    any_match = pd.Series(False, index=df.index)
+    for name, keywords in NARRATIVES.items():
+        matched = pd.Series(False, index=df.index)
+        for kw in keywords:
+            is_regex = kw.startswith(r"\b")
+            matched = matched | text.str.contains(kw, regex=is_regex, na=False)
+        result[f"narr_{name}"] = matched
+        any_match = any_match | matched
+
+    result["narr_aucun"] = ~any_match
+    return result
+
+
+def narrative_breakdown(
+    df: pd.DataFrame,
+    start: str | pd.Timestamp | None = None,
+    end: str | pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    """Per-narrative post counts and shares, optionally windowed by date.
+
+    Args:
+        df: corpus DataFrame (untagged — ``tag_narratives`` is called
+            internally on the (optionally date-filtered) window).
+        start, end: optional inclusive bounds on ``Date`` applied before
+            tagging/counting.
+
+    Returns:
+        DataFrame with one row per narrative (``narr_<name>`` columns from
+        ``tag_narratives``, in their declared order, plus ``narr_aucun``
+        last) and columns:
+            narrative: the narrative name (without the ``narr_`` prefix).
+            posts: number of posts matching this narrative in the window.
+            share_corpus_pct: ``posts`` / total posts in the window * 100,
+                rounded to 1 decimal.
+            share_non_rt_pct: ``posts`` / non-RETWEET posts in the window *
+                100, rounded to 1 decimal (a post matching a narrative can
+                itself be a retweet, so this is the narrative's count
+                restricted to the window's non-RT denominator, not a
+                non-RT-only count of the narrative — see notes below).
+    """
+    data = _filter_by_date(df, start, end)
+    tagged = tag_narratives(data)
+
+    total_posts = len(tagged)
+    non_rt_posts = int((tagged["Engagement Type"] != "RETWEET").sum())
+
+    narrative_names = list(NARRATIVES.keys()) + ["aucun"]
+    rows = []
+    for name in narrative_names:
+        count = int(tagged[f"narr_{name}"].sum())
+        rows.append(
+            {
+                "narrative": name,
+                "posts": count,
+                "share_corpus_pct": round(count / total_posts * 100, 1) if total_posts else 0.0,
+                "share_non_rt_pct": round(count / non_rt_posts * 100, 1) if non_rt_posts else 0.0,
+            }
+        )
+
+    return pd.DataFrame(rows)
+
+
+def narrative_timeline(df: pd.DataFrame, granularity: str = "D") -> pd.DataFrame:
+    """Per-period post counts for each narrative, one column per narrative.
+
+    Args:
+        df: corpus DataFrame (must have a datetime ``Date`` column).
+        granularity: pandas resample rule, e.g. "D" (day) or "h" (hour).
+
+    Returns:
+        DataFrame indexed by the resampled period, with one integer column
+        per narrative (``narr_<name>`` names, including ``narr_aucun``),
+        counting posts matching that narrative in each period. A post
+        matching several narratives is counted in each of their columns.
+    """
+    tagged = tag_narratives(df)
+    narrative_cols = [f"narr_{name}" for name in NARRATIVES] + ["narr_aucun"]
+
+    resampled = (
+        tagged.set_index("Date")[narrative_cols]
+        .resample(granularity)
+        .sum()
+        .astype(int)
+    )
+    return resampled
+
+
+def top_hashtags(df: pd.DataFrame, n: int = 20) -> pd.DataFrame:
+    """Most frequent hashtags across the corpus.
+
+    The ``Hashtags`` column holds a comma-separated list of already-lowercase
+    hashtags (leading ``#`` kept, e.g. ``"#cnc, #ultia"``); this parses each
+    row, strips whitespace around each tag, and counts occurrences across
+    the whole corpus (a hashtag used twice in the same post — not observed
+    in this corpus's format, since ``Hashtags`` lists each tag once per row
+    — would count twice, one per row it appears in, which is the intended
+    "how many posts use this hashtag" semantics).
+
+    Args:
+        df: corpus DataFrame.
+        n: number of rows to return.
+
+    Returns:
+        DataFrame with columns ``hashtag``, ``count``, sorted descending by
+        ``count``, top n rows.
+    """
+    all_tags = (
+        df["Hashtags"]
+        .dropna()
+        .astype(str)
+        .str.split(",")
+        .explode()
+        .str.strip()
+    )
+    all_tags = all_tags[all_tags != ""]
+
+    counts = all_tags.value_counts().head(n)
+    return counts.rename_axis("hashtag").reset_index(name="count")
+
+
+def narrative_by_account(df: pd.DataFrame, n_accounts: int = 15) -> pd.DataFrame:
+    """Crosstab of top accounts (by post volume) x narratives, post counts.
+
+    Reuses ``top_accounts(df, metric="posts", n=n_accounts)`` to pick which
+    accounts to include (same ranking as the Acteurs axis), then tags every
+    post in ``df`` with ``tag_narratives`` and counts, per account, how many
+    of their posts match each narrative (a post matching several narratives
+    is counted once per matching narrative — rows do not sum to the
+    account's total post count in general).
+
+    Args:
+        df: corpus DataFrame.
+        n_accounts: number of top accounts (by posts) to include.
+
+    Returns:
+        DataFrame indexed by ``author`` (the ``n_accounts`` top accounts by
+        post volume, in that ranking's order), with one integer column per
+        narrative (``narr_<name>``, including ``narr_aucun``).
+    """
+    top = top_accounts(df, metric="posts", n=n_accounts)
+    authors = top["author"].tolist()
+
+    tagged = tag_narratives(df[df["Author"].isin(authors)])
+    narrative_cols = [f"narr_{name}" for name in NARRATIVES] + ["narr_aucun"]
+
+    crosstab = tagged.groupby("Author")[narrative_cols].sum().astype(int)
+    crosstab = crosstab.reindex(authors)
+    crosstab.index.name = "author"
+    return crosstab
