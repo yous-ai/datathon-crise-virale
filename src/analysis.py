@@ -359,21 +359,28 @@ def categorize_account(profile: dict) -> str:
 
     Checks are applied in this order (first match wins) — order matters
     because categories are not mutually exclusive on the raw signals:
-        1. "média": verified and followers >= 100,000
+        1. "institutionnel": author handle matches an institutional/CNC
+           pattern (case-insensitive "cnc" or "officiel" substring — the
+           only patterns observed in this corpus's author handles, e.g.
+           "LeCNC"). Checked FIRST, before média/influenceur: for a crisis
+           centered on the CNC, the institution's own voice must remain
+           visible as "institutionnel" even though it is also verified
+           with a large audience (it would otherwise be captured by
+           "média"/"influenceur" and the institutionnel category would be
+           empty).
+        2. "média": verified and followers >= 100,000
            (CATEGORY_MEDIA_MIN_FOLLOWERS).
-        2. "influenceur": followers >= 50,000
+        3. "influenceur": followers >= 50,000
            (CATEGORY_INFLUENCEUR_MIN_FOLLOWERS), not already "média".
-        3. "institutionnel": author handle matches an institutional/CNC
-           pattern (case-insensitive "cnc" or "officiel" substring —
-           the only patterns observed in this corpus's author handles,
-           e.g. "LeCNC"). Checked after média/influenceur so a verified
-           large "officiel" fan account is still labelled by its actual
-           reach rather than its name.
         4. "amplificateur hyperactif": suspect score >= 3
-           (CATEGORY_SUSPECT_SCORE_MIN) — requires ``profile`` to include
-           the four suspect flags (as produced by combining
-           ``account_profile`` with a ``suspect_scores`` row); a profile
-           without them is treated as score 0.
+           (CATEGORY_SUSPECT_SCORE_MIN). If ``profile`` already has a
+           ``score`` key (e.g. attached by the caller from a
+           ``suspect_scores`` row), that value is used as-is. Otherwise
+           the four suspect flags are derived here from the profile's own
+           fields (``posts_in_corpus``, ``followers``, ``rt_share``,
+           ``lifetime_posts``) using the same module-level thresholds as
+           ``suspect_scores``, so this function is self-contained and does
+           not require the caller to pre-compute anything.
         5. "militant/communauté": fallback for accounts with
            posts_in_corpus >= 20 (CATEGORY_MILITANT_MIN_POSTS).
         6. "anonyme": final fallback for everything else.
@@ -381,12 +388,12 @@ def categorize_account(profile: dict) -> str:
     This is a transparent heuristic, not a verified identity classification:
     the "institutionnel" pattern is a naive substring match on the handle
     (it can mislabel unrelated accounts whose name happens to contain
-    "officiel"), and "amplificateur hyperactif" only fires when the caller
-    has attached suspect-score flags to the profile dict.
+    "officiel") — this limitation remains even with the fixed check order.
 
     Args:
         profile: a dict as returned by ``account_profile``, optionally
-            extended with a ``score`` key (int, 0-4) from ``suspect_scores``.
+            extended with a ``score`` key (int, 0-4) from ``suspect_scores``
+            — if present, it takes precedence over the derived score.
 
     Returns:
         One of "média", "influenceur", "institutionnel",
@@ -395,15 +402,25 @@ def categorize_account(profile: dict) -> str:
     followers = profile.get("followers") or 0
     verified = bool(profile.get("verified"))
     author = profile.get("author", "")
-    score = profile.get("score", 0)
     posts_in_corpus = profile.get("posts_in_corpus", 0)
 
+    if "score" in profile:
+        score = profile["score"]
+    else:
+        hyperactive = posts_in_corpus >= SUSPECT_HYPERACTIVE_POSTS
+        low_audience = followers < SUSPECT_LOW_AUDIENCE_FOLLOWERS
+        rt_share = profile.get("rt_share") or 0
+        pure_amplifier = rt_share > SUSPECT_PURE_AMPLIFIER_RT_SHARE
+        lifetime_posts = profile.get("lifetime_posts") or 0
+        heavy_lifetime = lifetime_posts > SUSPECT_HEAVY_LIFETIME_POSTS
+        score = sum([hyperactive, low_audience, pure_amplifier, heavy_lifetime])
+
+    if CATEGORY_INSTITUTIONNEL_PATTERN.search(author):
+        return "institutionnel"
     if verified and followers >= CATEGORY_MEDIA_MIN_FOLLOWERS:
         return "média"
     if followers >= CATEGORY_INFLUENCEUR_MIN_FOLLOWERS:
         return "influenceur"
-    if CATEGORY_INSTITUTIONNEL_PATTERN.search(author):
-        return "institutionnel"
     if score >= CATEGORY_SUSPECT_SCORE_MIN:
         return "amplificateur hyperactif"
     if posts_in_corpus >= CATEGORY_MILITANT_MIN_POSTS:

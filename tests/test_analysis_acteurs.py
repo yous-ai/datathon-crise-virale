@@ -7,7 +7,7 @@ calculation immediately against known dataset facts.
 
 import pytest
 
-from src.analysis import account_profile, suspect_scores, top_accounts
+from src.analysis import account_profile, categorize_account, suspect_scores, top_accounts
 from src.data_loader import load_corpus
 
 
@@ -38,3 +38,24 @@ def test_suspect_scores_min_posts_and_score_range():
     result = suspect_scores(df, min_posts=30)
     assert (result["posts_in_corpus"] >= 30).all()
     assert result["score"].between(0, 4).all()
+
+
+def test_categorize_account_lecnc_is_institutionnel():
+    """LeCNC is verified with >90k followers, but its handle matches the
+    institutional pattern — that check must win regardless of check order,
+    so the CNC's own voice stays visible in the "institutionnel" category
+    during a crisis centered on the CNC."""
+    df = load_corpus()
+    profile = account_profile(df, "LeCNC")
+    assert categorize_account(profile) == "institutionnel"
+
+
+def test_categorize_account_without_score_key_derives_it():
+    """account_profile does not return a 'score' key; categorize_account
+    must derive the four suspect flags itself from the profile's own
+    fields when 'score' is absent, so the contract is self-contained.
+    3_V75 is a known 4-flag suspect (score 4/4) in suspect_scores output."""
+    df = load_corpus()
+    profile = account_profile(df, "3_V75")
+    assert "score" not in profile
+    assert categorize_account(profile) == "amplificateur hyperactif"

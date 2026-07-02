@@ -7,7 +7,7 @@
 - **Concentration modérée du volume brut** : les 10 comptes les plus actifs produisent **2,7 %** du volume total du corpus, les 50 comptes les plus actifs **9,0 %**. La grande majorité du volume (>90 %) vient donc d'une longue traîne de milliers de comptes peu actifs — pas d'un petit noyau qui écrirait "tout".
 - **Concentration forte de l'amplification** : à l'inverse, un tout petit nombre de comptes concentre une part disproportionnée des retweets *reçus* — le top 10 des comptes les plus retweetés (`outputs/tables/top20_rt_recus.csv`) cumule plus de 13 000 RT reçus, contre 111 posts au maximum pour le compte le plus actif en volume. Ce sont deux populations largement différentes (1 seul chevauchement entre le top 30 posts et le top 30 RT reçus).
 - **34 comptes** ont un score de suspicion ≥ 3 sur 4 (sur 138 comptes éligibles, ≥ 30 posts dans le corpus) — voir `outputs/tables/suspects_top20.csv` et la section Comptes suspects.
-- **Catégorisation des 45 comptes majeurs identifiés** (union top 30 posts ∪ top 30 RT reçus, hors comptes jamais auteurs dans le corpus) : 23 "amplificateur hyperactif", 9 "anonyme", 7 "militant/communauté", 4 "influenceur", 2 "média", 0 "institutionnel" (voir section Catégorisation).
+- **Catégorisation des 45 comptes majeurs identifiés** (union top 30 posts ∪ top 30 RT reçus, hors comptes jamais auteurs dans le corpus) : 23 "amplificateur hyperactif", 9 "anonyme", 7 "militant/communauté", 3 "influenceur", 2 "média", **1 "institutionnel" (`LeCNC`, le compte officiel du CNC — voir section Catégorisation)**.
 
 ## Trois classements, trois rôles
 
@@ -19,19 +19,19 @@
 
 ## Catégorisation
 
-**Méthode.** `categorize_account(profile)` applique six règles dans un ordre fixe (premier match retenu) : (1) **média** si vérifié et followers ≥ 100 000 ; (2) **influenceur** si followers ≥ 50 000 (et pas déjà média) ; (3) **institutionnel** si le handle correspond au motif "cnc" ou "officiel" (insensible à la casse) ; (4) **amplificateur hyperactif** si le score de suspicion (voir ci-dessous) est ≥ 3 ; (5) **militant/communauté** si ≥ 20 posts dans le corpus ; (6) **anonyme** en dernier recours. La catégorisation ci-dessous porte sur l'union du top 30 posts et du top 30 RT reçus (59 comptes), moins les 14 comptes jamais auteurs d'un post dans ce corpus (impossible à profiler avec `account_profile`, qui a besoin d'au moins une ligne `Author`) — soit **45 comptes catégorisés**. Table complète : `outputs/tables/categorisation_top_comptes.csv`.
+**Méthode.** `categorize_account(profile)` applique six règles dans un ordre fixe (premier match retenu) : (1) **institutionnel** si le handle correspond au motif "cnc" ou "officiel" (insensible à la casse) — vérifié **en premier**, avant média/influenceur, pour que la voix propre de l'institution reste visible dans une crise centrée sur le CNC ; (2) **média** si vérifié et followers ≥ 100 000 ; (3) **influenceur** si followers ≥ 50 000 (et pas déjà média, ni institutionnel) ; (4) **amplificateur hyperactif** si le score de suspicion (voir ci-dessous) est ≥ 3 ; (5) **militant/communauté** si ≥ 20 posts dans le corpus ; (6) **anonyme** en dernier recours. La catégorisation ci-dessous porte sur l'union du top 30 posts et du top 30 RT reçus (59 comptes), moins les 14 comptes jamais auteurs d'un post dans ce corpus (impossible à profiler avec `account_profile`, qui a besoin d'au moins une ligne `Author`) — soit **45 comptes catégorisés**. Table complète : `outputs/tables/categorisation_top_comptes.csv`.
 
 | Catégorie | Nombre de comptes | Part du volume total du corpus |
 |---|---|---|
 | amplificateur hyperactif | 23 | 4,8 % |
 | militant/communauté | 7 | 1,3 % |
-| influenceur | 4 | 0,3 % |
 | anonyme | 9 | 0,2 % |
+| influenceur | 3 | 0,2 % |
+| institutionnel | 1 | 0,2 % |
 | média | 2 | 0,1 % |
-| institutionnel | 0 | 0,0 % |
 | *(longue traîne, hors top 45)* | *~10 400 comptes* | *93,2 %* |
 
-**Limites de la méthode (heuristique, pas une identification vérifiée).** Le motif "institutionnel" est un simple filtre textuel sur le handle : il capture `LeCNC` mais aurait tout aussi bien pu capturer un compte de fan nommé `xxx_officiel` sans lien avec une institution (dans ce corpus, `LeCNC` est en fait classé **influenceur**, pas institutionnel, car il dépasse le seuil influenceur — followers ≥ 50 000 — avant que la règle institutionnel ne soit évaluée, conformément à l'ordre des règles documenté dans le docstring). La catégorie "amplificateur hyperactif" dépend entièrement des quatre seuils arbitraires de `suspect_scores` (voir ci-dessous) : changer ces seuils change la catégorisation. Enfin, l'ordre des règles est déterminant — un compte vérifié à gros score de suspicion sera classé "média" ou "influenceur" avant que le signal de suspicion soit pris en compte, ce qui est un choix délibéré (l'audience réelle prime sur le comportement) mais reste discutable.
+**Limites de la méthode (heuristique, pas une identification vérifiée).** Le motif "institutionnel" est un simple filtre textuel sur le handle : il capture `LeCNC` (le compte officiel du CNC, vérifié, 90 824 followers, 55 posts dans le corpus — désormais classé **institutionnel**, comme attendu, puisque la règle institutionnelle est évaluée en premier) mais aurait tout aussi bien pu capturer un compte de fan nommé `xxx_officiel` sans lien réel avec une institution : le filtre reste un simple test de sous-chaîne sur le nom de compte, pas une vérification d'identité. La catégorie "amplificateur hyperactif" dépend entièrement des quatre seuils arbitraires de `suspect_scores` (voir ci-dessous) : changer ces seuils change la catégorisation. Enfin, l'ordre des règles reste déterminant pour les autres catégories — un compte vérifié à gros score de suspicion sera classé "média" ou "influenceur" avant que le signal de suspicion soit pris en compte, ce qui est un choix délibéré (l'audience réelle prime sur le comportement) mais reste discutable.
 
 ## Comptes suspects
 
