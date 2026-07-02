@@ -1,4 +1,4 @@
-"""Reusable analysis functions — Axe 1 : Propagation.
+"""Reusable analysis functions — Axe 1 : Propagation, Axe 2 : Acteurs.
 
 Each function is pure: it takes the corpus DataFrame (see
 ``src.data_loader.load_corpus``) and returns a DataFrame, Series, or dict.
@@ -10,7 +10,28 @@ zero duplication.
 
 from __future__ import annotations
 
+import re
+
 import pandas as pd
+
+# Regex used to pull the author handle out of the tweet-URL columns
+# (``X Repost of``, ``X Reply to``): both hold full URLs of the form
+# ``http://www.twitter.com/HANDLE/statuses/ID``, not bare handles.
+_HANDLE_FROM_URL_RE = r"twitter\.com/([^/]+)/statuses/"
+
+# --- suspect_scores thresholds -------------------------------------------
+# Simple, explainable-by-design constants (jury-facing heuristic).
+SUSPECT_HYPERACTIVE_POSTS = 50  # >= this many posts in corpus
+SUSPECT_LOW_AUDIENCE_FOLLOWERS = 1000  # < this many followers
+SUSPECT_PURE_AMPLIFIER_RT_SHARE = 0.95  # rt_share strictly above this
+SUSPECT_HEAVY_LIFETIME_POSTS = 100_000  # lifetime X Posts strictly above this
+
+# --- categorize_account thresholds ---------------------------------------
+CATEGORY_MEDIA_MIN_FOLLOWERS = 100_000
+CATEGORY_INFLUENCEUR_MIN_FOLLOWERS = 50_000
+CATEGORY_INSTITUTIONNEL_PATTERN = re.compile(r"cnc|officiel", re.IGNORECASE)
+CATEGORY_SUSPECT_SCORE_MIN = 3
+CATEGORY_MILITANT_MIN_POSTS = 20
 
 
 def volume_timeline(
@@ -44,23 +65,32 @@ def original_posts(df: pd.DataFrame) -> pd.DataFrame:
     return df[df["Engagement Type"] == "ORIGINAL"].sort_values("Date")
 
 
+def _extract_reposted_author(df: pd.DataFrame) -> pd.DataFrame:
+    """Rows where ``X Repost of`` is set, with an added ``author`` column.
+
+    ``X Repost of`` holds the URL of the original tweet
+    (``http://www.twitter.com/{author}/statuses/{id}``), not a bare handle;
+    the author handle is extracted from it with ``_HANDLE_FROM_URL_RE``.
+    Rows where extraction fails are dropped.
+    """
+    rt_rows = df[df["X Repost of"].notna()].copy()
+    rt_rows["author"] = rt_rows["X Repost of"].str.extract(
+        _HANDLE_FROM_URL_RE, expand=False
+    )
+    return rt_rows[rt_rows["author"].notna()]
+
+
 def top_retweeted_authors(df: pd.DataFrame, n: int = 20) -> pd.DataFrame:
     """Authors most retweeted, i.e. whose posts were retweeted the most.
 
-    ``X Repost of`` holds the URL of the original tweet
-    (``http://twitter.com/{author}/statuses/{id}``); the author handle is
-    extracted from it. Groups all rows referencing that author (RTs
-    received by them), counts them, and sums the ``Reach`` of those RT rows.
+    Groups all rows referencing that author (RTs received by them), counts
+    them, and sums the ``Reach`` of those RT rows.
 
     Returns:
         DataFrame with columns ``author``, ``rt_received``, ``reach_total``,
         sorted descending by ``rt_received``, top n rows.
     """
-    rt_rows = df[df["X Repost of"].notna()].copy()
-    rt_rows["author"] = rt_rows["X Repost of"].str.extract(
-        r"twitter\.com/([^/]+)/statuses/", expand=False
-    )
-    rt_rows = rt_rows[rt_rows["author"].notna()]
+    rt_rows = _extract_reposted_author(df)
 
     grouped = rt_rows.groupby("author").agg(
         rt_received=("author", "size"),
@@ -109,3 +139,273 @@ def crisis_metrics(df: pd.DataFrame) -> dict:
         "growth_factor_24h": growth_factor_24h,
         "half_life_days": half_life_days,
     }
+
+
+# ---------------------------------------------------------------------------
+# Axe 2 : Acteurs
+# ---------------------------------------------------------------------------
+
+
+def _filter_by_date(
+    df: pd.DataFrame,
+    start: str | pd.Timestamp | None,
+    end: str | pd.Timestamp | None,
+) -> pd.DataFrame:
+    """Rows with ``Date`` within [start, end] (either bound optional)."""
+    data = df
+    if start is not None:
+        data = data[data["Date"] >= pd.Timestamp(start)]
+    if end is not None:
+        data = data[data["Date"] <= pd.Timestamp(end)]
+    return data
+
+
+def _account_enrichment(df: pd.DataFrame) -> pd.DataFrame:
+    """Per-author enrichment columns shared by ``top_accounts`` variants.
+
+    Returns a DataFrame indexed by author with columns ``followers``
+    (max ``X Followers`` observed), ``verified`` (any row True), and
+    ``n_posts_in_corpus`` (row count for that author, regardless of the
+    metric/date window used to rank them).
+    """
+    grouped = df.groupby("Author").agg(
+        followers=("X Followers", "max"),
+        verified=("X Verified", "any"),
+        n_posts_in_corpus=("Author", "size"),
+    )
+    return grouped
+
+
+def top_accounts(
+    df: pd.DataFrame,
+    metric: str = "posts",
+    n: int = 20,
+    start: str | pd.Timestamp | None = None,
+    end: str | pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    """Top accounts ranked by one of three metrics.
+
+    Args:
+        df: corpus DataFrame.
+        metric: one of:
+            "posts" — row count per ``Author`` (post volume).
+            "reach" — sum of ``Reach`` per ``Author``.
+            "retweets_received" — count of rows whose ``X Repost of``
+                resolves to that author (reuses the same URL-extraction
+                logic as ``top_retweeted_authors``).
+        n: number of rows to return.
+        start, end: optional inclusive bounds on ``Date`` applied before
+            ranking (the enrichment columns — followers/verified/
+            n_posts_in_corpus — are also computed on this filtered window).
+
+    Returns:
+        DataFrame with columns ``author``, ``value``, ``followers``,
+        ``verified``, ``n_posts_in_corpus``, sorted descending by
+        ``value``, top n rows.
+
+    Raises:
+        ValueError: if ``metric`` is not one of the three supported values.
+    """
+    if metric not in ("posts", "reach", "retweets_received"):
+        raise ValueError(
+            f"Unknown metric {metric!r}; expected one of "
+            "'posts', 'reach', 'retweets_received'."
+        )
+
+    data = _filter_by_date(df, start, end)
+    enrichment = _account_enrichment(data)
+
+    if metric == "posts":
+        value = data.groupby("Author").size()
+    elif metric == "reach":
+        value = data.groupby("Author")["Reach"].sum()
+    else:  # retweets_received
+        rt_rows = _extract_reposted_author(data)
+        value = rt_rows.groupby("author").size()
+
+    # For metric="retweets_received" some retweeted handles never author a
+    # row themselves in this corpus (only RTs of them are present), so they
+    # are absent from `enrichment`. Reindexing introduces NaN for those —
+    # fill with honest "unknown" values rather than leaving float NaN.
+    result = enrichment.reindex(value.index)
+    result["followers"] = result["followers"].astype("Int64")
+    result["verified"] = (result["verified"] == True).astype(bool)  # noqa: E712 (NaN -> False)
+    result["n_posts_in_corpus"] = result["n_posts_in_corpus"].fillna(0).astype(int)
+    result["value"] = value
+    result = result.reset_index().rename(columns={"Author": "author", "index": "author"})
+    result = result.sort_values("value", ascending=False).head(n).reset_index(drop=True)
+
+    return result[["author", "value", "followers", "verified", "n_posts_in_corpus"]]
+
+
+def account_profile(df: pd.DataFrame, author: str) -> dict:
+    """Full activity profile for a single author.
+
+    Args:
+        df: corpus DataFrame.
+        author: exact ``Author`` handle (case-sensitive — handles extracted
+            from ``X Repost of`` URLs match ``Author`` values exactly, no
+            case normalization needed).
+
+    Returns:
+        dict with keys:
+            author: the handle, as passed in.
+            posts_in_corpus: row count for this author.
+            breakdown: dict of Engagement Type -> count.
+            rt_share: fraction of their posts that are RETWEET, rounded 2.
+            followers: max ``X Followers`` observed for this author.
+            following: max ``X Following`` observed for this author.
+            verified: True if any row for this author has ``X Verified``.
+            lifetime_posts: max ``X Posts`` observed for this author.
+            first_seen: ISO string of earliest ``Date`` for this author.
+            last_seen: ISO string of latest ``Date`` for this author.
+            total_reach: sum of ``Reach`` for this author's rows.
+            retweets_received: number of times other rows' ``X Repost of``
+                resolves to this author.
+
+    Raises:
+        ValueError: if ``author`` has no rows in ``df``.
+    """
+    rows = df[df["Author"] == author]
+    if len(rows) == 0:
+        raise ValueError(
+            f"Author {author!r} not found in corpus (0 rows in 'Author' column)."
+        )
+
+    breakdown = rows["Engagement Type"].value_counts().to_dict()
+    posts_in_corpus = len(rows)
+    rt_share = round(breakdown.get("RETWEET", 0) / posts_in_corpus, 2)
+
+    rt_rows = _extract_reposted_author(df)
+    retweets_received = int((rt_rows["author"] == author).sum())
+
+    return {
+        "author": author,
+        "posts_in_corpus": posts_in_corpus,
+        "breakdown": breakdown,
+        "rt_share": rt_share,
+        "followers": rows["X Followers"].max(),
+        "following": rows["X Following"].max(),
+        "verified": bool(rows["X Verified"].any()),
+        "lifetime_posts": rows["X Posts"].max(),
+        "first_seen": rows["Date"].min().isoformat(),
+        "last_seen": rows["Date"].max().isoformat(),
+        "total_reach": rows["Reach"].sum(),
+        "retweets_received": retweets_received,
+    }
+
+
+def suspect_scores(df: pd.DataFrame, min_posts: int = 30) -> pd.DataFrame:
+    """Transparent, rule-based "suspect" flags for high-activity authors.
+
+    Each author with at least ``min_posts`` rows in the corpus is scored on
+    four simple, explainable boolean flags (thresholds are named
+    module-level constants, deliberately simple so the heuristic can be
+    explained to a non-technical jury):
+        hyperactive: posts_in_corpus >= SUSPECT_HYPERACTIVE_POSTS (50).
+        low_audience: followers < SUSPECT_LOW_AUDIENCE_FOLLOWERS (1000).
+        pure_amplifier: rt_share > SUSPECT_PURE_AMPLIFIER_RT_SHARE (0.95).
+        heavy_lifetime: lifetime_posts > SUSPECT_HEAVY_LIFETIME_POSTS
+            (100,000).
+
+    ``score`` is the count of true flags (0-4). This is an indicative
+    heuristic, not proof of automation or coordination.
+
+    Returns:
+        DataFrame with columns ``author``, ``posts_in_corpus``,
+        ``followers``, ``rt_share``, ``lifetime_posts``, ``hyperactive``,
+        ``low_audience``, ``pure_amplifier``, ``heavy_lifetime``, ``score``,
+        sorted descending by ``score`` (ties broken by ``posts_in_corpus``
+        descending).
+    """
+    counts = df.groupby("Author").size()
+    eligible_authors = counts[counts >= min_posts].index
+
+    records = [account_profile(df, author) for author in eligible_authors]
+
+    rows = []
+    for profile in records:
+        hyperactive = profile["posts_in_corpus"] >= SUSPECT_HYPERACTIVE_POSTS
+        low_audience = (profile["followers"] or 0) < SUSPECT_LOW_AUDIENCE_FOLLOWERS
+        pure_amplifier = profile["rt_share"] > SUSPECT_PURE_AMPLIFIER_RT_SHARE
+        heavy_lifetime = (profile["lifetime_posts"] or 0) > SUSPECT_HEAVY_LIFETIME_POSTS
+        score = sum([hyperactive, low_audience, pure_amplifier, heavy_lifetime])
+
+        rows.append(
+            {
+                "author": profile["author"],
+                "posts_in_corpus": profile["posts_in_corpus"],
+                "followers": profile["followers"],
+                "rt_share": profile["rt_share"],
+                "lifetime_posts": profile["lifetime_posts"],
+                "hyperactive": hyperactive,
+                "low_audience": low_audience,
+                "pure_amplifier": pure_amplifier,
+                "heavy_lifetime": heavy_lifetime,
+                "score": score,
+            }
+        )
+
+    result = pd.DataFrame(rows)
+    result = result.sort_values(
+        ["score", "posts_in_corpus"], ascending=[False, False]
+    ).reset_index(drop=True)
+
+    return result
+
+
+def categorize_account(profile: dict) -> str:
+    """Heuristic category label for an account, given its ``account_profile``.
+
+    Checks are applied in this order (first match wins) — order matters
+    because categories are not mutually exclusive on the raw signals:
+        1. "média": verified and followers >= 100,000
+           (CATEGORY_MEDIA_MIN_FOLLOWERS).
+        2. "influenceur": followers >= 50,000
+           (CATEGORY_INFLUENCEUR_MIN_FOLLOWERS), not already "média".
+        3. "institutionnel": author handle matches an institutional/CNC
+           pattern (case-insensitive "cnc" or "officiel" substring —
+           the only patterns observed in this corpus's author handles,
+           e.g. "LeCNC"). Checked after média/influenceur so a verified
+           large "officiel" fan account is still labelled by its actual
+           reach rather than its name.
+        4. "amplificateur hyperactif": suspect score >= 3
+           (CATEGORY_SUSPECT_SCORE_MIN) — requires ``profile`` to include
+           the four suspect flags (as produced by combining
+           ``account_profile`` with a ``suspect_scores`` row); a profile
+           without them is treated as score 0.
+        5. "militant/communauté": fallback for accounts with
+           posts_in_corpus >= 20 (CATEGORY_MILITANT_MIN_POSTS).
+        6. "anonyme": final fallback for everything else.
+
+    This is a transparent heuristic, not a verified identity classification:
+    the "institutionnel" pattern is a naive substring match on the handle
+    (it can mislabel unrelated accounts whose name happens to contain
+    "officiel"), and "amplificateur hyperactif" only fires when the caller
+    has attached suspect-score flags to the profile dict.
+
+    Args:
+        profile: a dict as returned by ``account_profile``, optionally
+            extended with a ``score`` key (int, 0-4) from ``suspect_scores``.
+
+    Returns:
+        One of "média", "influenceur", "institutionnel",
+        "amplificateur hyperactif", "militant/communauté", "anonyme".
+    """
+    followers = profile.get("followers") or 0
+    verified = bool(profile.get("verified"))
+    author = profile.get("author", "")
+    score = profile.get("score", 0)
+    posts_in_corpus = profile.get("posts_in_corpus", 0)
+
+    if verified and followers >= CATEGORY_MEDIA_MIN_FOLLOWERS:
+        return "média"
+    if followers >= CATEGORY_INFLUENCEUR_MIN_FOLLOWERS:
+        return "influenceur"
+    if CATEGORY_INSTITUTIONNEL_PATTERN.search(author):
+        return "institutionnel"
+    if score >= CATEGORY_SUSPECT_SCORE_MIN:
+        return "amplificateur hyperactif"
+    if posts_in_corpus >= CATEGORY_MILITANT_MIN_POSTS:
+        return "militant/communauté"
+    return "anonyme"
