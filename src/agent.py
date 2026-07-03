@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import sys
 from functools import lru_cache
+from pathlib import Path
 
 import pandas as pd
 from dotenv import load_dotenv
@@ -35,7 +36,9 @@ from src.analysis import (
 )
 from src.data_loader import load_corpus
 
-load_dotenv()
+# Charge le .env situé à la racine du dépôt, quel que soit le dossier courant
+# depuis lequel la commande est lancée.
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 
 # ---------------------------------------------------------------------------

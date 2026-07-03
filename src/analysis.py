@@ -233,7 +233,7 @@ def top_accounts(
     result["verified"] = (result["verified"] == True).astype(bool)  # noqa: E712 (NaN -> False)
     result["n_posts_in_corpus"] = result["n_posts_in_corpus"].fillna(0).astype(int)
     result["value"] = value
-    result = result.reset_index().rename(columns={"Author": "author", "index": "author"})
+    result = result.reset_index().rename(columns={"Author": "author"})
     result = result.sort_values("value", ascending=False).head(n).reset_index(drop=True)
 
     return result[["author", "value", "followers", "verified", "n_posts_in_corpus"]]

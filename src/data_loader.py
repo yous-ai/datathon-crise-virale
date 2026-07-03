@@ -48,8 +48,10 @@ def load_corpus(force_reload: bool = False) -> pd.DataFrame:
     # Engagement Type: NaN means an original post (no retweet/reply/quote marker).
     df["Engagement Type"] = df["Engagement Type"].fillna("ORIGINAL")
 
-    # X Verified -> boolean dtype.
-    df["X Verified"] = df["X Verified"].astype(bool)
+    # X Verified -> boolean dtype. On remplit les valeurs manquantes par False
+    # avant la conversion : sur un autre corpus où cette colonne aurait des
+    # cellules vides, un NaN brut serait converti en True (NaN est "truthy").
+    df["X Verified"] = df["X Verified"].fillna(False).astype(bool)
 
     # Numeric columns, NaN-tolerant (nullable Int64).
     for col in NUMERIC_COLUMNS:
