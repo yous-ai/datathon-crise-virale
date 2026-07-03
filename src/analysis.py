@@ -11,6 +11,7 @@ zero duplication.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 import pandas as pd
 
@@ -699,6 +700,51 @@ def narrative_by_account(df: pd.DataFrame, n_accounts: int = 15) -> pd.DataFrame
     crosstab = crosstab.reindex(authors)
     crosstab.index.name = "author"
     return crosstab
+
+
+def _normalize_keyword(keyword: str) -> str:
+    """Lowercase + strip accents, matching ``message_normalizer``'s convention.
+
+    Used to normalize a free-text search keyword before substring-matching it
+    against ``message_normalizer`` (already lowercase/accent-free): e.g.
+    "Censuré" -> "censure", so it matches accent-free occurrences of
+    "censure" in the corpus.
+    """
+    lowered = keyword.lower()
+    stripped = unicodedata.normalize("NFKD", lowered)
+    return "".join(c for c in stripped if not unicodedata.combining(c))
+
+
+def search_messages(df: pd.DataFrame, keyword: str, n: int = 10) -> pd.DataFrame:
+    """Posts whose normalized text contains ``keyword``, top n by Shares.
+
+    Args:
+        df: corpus DataFrame.
+        keyword: free-text search term; normalized (lowercase, accents
+            stripped) before matching, so e.g. "censuré" matches accent-free
+            occurrences of "censure" in ``message_normalizer``.
+        n: number of rows to return.
+
+    Returns:
+        DataFrame with columns ``Date``, ``Author``, ``text`` (``Full Text``
+        truncated to 200 characters), ``Likes``, ``Shares``,
+        ``Engagement Type``, sorted descending by ``Shares``, top n rows.
+        Empty DataFrame with these columns (no error) if nothing matches.
+    """
+    columns = ["Date", "Author", "text", "Likes", "Shares", "Engagement Type"]
+    needle = _normalize_keyword(keyword)
+
+    text = df["message_normalizer"].fillna("")
+    matched = df[text.str.contains(re.escape(needle), regex=True, na=False)]
+
+    if len(matched) == 0:
+        return pd.DataFrame(columns=columns)
+
+    result = matched.sort_values("Shares", ascending=False).head(n).copy()
+    result["text"] = result["Full Text"].astype(str).str.slice(0, 200)
+    result = result.reset_index(drop=True)
+
+    return result[["Date", "Author", "text", "Likes", "Shares", "Engagement Type"]]
 
 
 # ---------------------------------------------------------------------------
