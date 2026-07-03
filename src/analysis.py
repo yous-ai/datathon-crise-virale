@@ -699,3 +699,360 @@ def narrative_by_account(df: pd.DataFrame, n_accounts: int = 15) -> pd.DataFrame
     crosstab = crosstab.reindex(authors)
     crosstab.index.name = "author"
     return crosstab
+
+
+# ---------------------------------------------------------------------------
+# Axe 4 : Coordination
+# ---------------------------------------------------------------------------
+
+# --- duplicate_texts / burst_detection thresholds -------------------------
+# Minimum text length considered for duplicate-text grouping: below this,
+# short generic phrases (e.g. "oui", "exactement") would produce spurious
+# "duplicate" groups posted independently by unrelated authors.
+DUPLICATE_TEXT_MIN_LENGTH = 20
+# Default minimum number of DISTINCT authors required for a repeated text to
+# be reported as a coordination indicator (not proof) — three independent
+# accounts posting byte-identical text is already an unusual coincidence.
+DUPLICATE_TEXT_MIN_AUTHORS = 3
+# Sliding-window size and author threshold for burst_detection: a window
+# short enough (10 minutes) that near-simultaneous posting is implausible by
+# chance for ordinary organic reaction, combined with a higher author bar
+# (5) than duplicate_texts' default, since the time constraint alone is a
+# heuristic indicator, not proof of coordination.
+BURST_WINDOW_MINUTES = 10
+BURST_MIN_AUTHORS = 5
+
+
+def duplicate_texts(df: pd.DataFrame, min_authors: int = DUPLICATE_TEXT_MIN_AUTHORS) -> pd.DataFrame:
+    """Groups of non-RETWEET posts sharing the exact same normalized text.
+
+    Retweets are excluded because they are mechanically identical copies of
+    an original post (not independent occurrences of the same wording), so
+    including them would trivially inflate every group. Null/empty texts and
+    texts shorter than ``DUPLICATE_TEXT_MIN_LENGTH`` characters are also
+    excluded (short generic phrases produce spurious matches).
+
+    Args:
+        df: corpus DataFrame.
+        min_authors: only groups posted by at least this many DISTINCT
+            authors are kept (default ``DUPLICATE_TEXT_MIN_AUTHORS``).
+
+    Returns:
+        DataFrame with columns:
+            text: the shared ``message_normalizer`` value, truncated to 200
+                characters for display.
+            n_posts: number of posts sharing this text.
+            n_authors: number of distinct authors who posted this text.
+            first_date: earliest ``Date`` among these posts.
+            last_date: latest ``Date`` among these posts.
+            span_minutes: minutes between first_date and last_date, rounded
+                to 1 decimal.
+        Sorted descending by n_authors, then n_posts.
+
+    This is a heuristic indicator of possible coordination (identical
+    wording posted by several accounts), not proof of orchestration —
+    identical phrasing can also arise from organic copy-pasting of a
+    widely-shared slogan or headline.
+    """
+    non_rt = df[df["Engagement Type"] != "RETWEET"].copy()
+    text = non_rt["message_normalizer"].fillna("")
+    non_rt = non_rt[text.str.len() >= DUPLICATE_TEXT_MIN_LENGTH]
+
+    if len(non_rt) == 0:
+        return pd.DataFrame(
+            columns=["text", "n_posts", "n_authors", "first_date", "last_date", "span_minutes"]
+        )
+
+    grouped = non_rt.groupby("message_normalizer")
+    rows = []
+    for text_value, group in grouped:
+        n_authors = group["Author"].nunique()
+        if n_authors < min_authors:
+            continue
+        first_date = group["Date"].min()
+        last_date = group["Date"].max()
+        span_minutes = round((last_date - first_date).total_seconds() / 60, 1)
+        rows.append(
+            {
+                "text": text_value[:200],
+                "n_posts": len(group),
+                "n_authors": n_authors,
+                "first_date": first_date,
+                "last_date": last_date,
+                "span_minutes": span_minutes,
+            }
+        )
+
+    result = pd.DataFrame(rows)
+    if len(result) == 0:
+        return pd.DataFrame(
+            columns=["text", "n_posts", "n_authors", "first_date", "last_date", "span_minutes"]
+        )
+
+    return result.sort_values(
+        ["n_authors", "n_posts"], ascending=[False, False]
+    ).reset_index(drop=True)
+
+
+def burst_detection(
+    df: pd.DataFrame,
+    window_minutes: int = BURST_WINDOW_MINUTES,
+    min_authors: int = BURST_MIN_AUTHORS,
+) -> pd.DataFrame:
+    """Duplicated-text groups with a high-author-count sliding time window.
+
+    Reuses the ``duplicate_texts`` grouping (non-RETWEET, same
+    ``message_normalizer``, ``DUPLICATE_TEXT_MIN_LENGTH`` minimum length),
+    then for each group posted by at least ``min_authors`` distinct authors
+    overall, slides a ``window_minutes``-wide window across that group's post
+    timestamps and finds the window containing the maximum number of
+    DISTINCT authors. Groups whose maximum is below ``min_authors`` are
+    dropped.
+
+    Args:
+        df: corpus DataFrame.
+        window_minutes: width of the sliding time window, in minutes.
+        min_authors: minimum distinct-author count within some window for
+            the group to be reported.
+
+    Returns:
+        DataFrame with columns:
+            text: shared text, truncated to 200 characters.
+            window_start: timestamp of the window achieving the maximum
+                distinct-author count.
+            n_authors_in_window: that maximum distinct-author count.
+            n_posts_in_window: number of posts within that window.
+        Sorted descending by n_authors_in_window.
+
+    ``window_minutes``/``min_authors`` are heuristic indicators of possible
+    coordinated/synchronized posting, not proof of automation or
+    orchestration: organic near-simultaneous sharing of a viral quote can
+    also produce a burst.
+    """
+    non_rt = df[df["Engagement Type"] != "RETWEET"].copy()
+    text = non_rt["message_normalizer"].fillna("")
+    non_rt = non_rt[text.str.len() >= DUPLICATE_TEXT_MIN_LENGTH]
+
+    columns = ["text", "window_start", "n_authors_in_window", "n_posts_in_window"]
+    if len(non_rt) == 0:
+        return pd.DataFrame(columns=columns)
+
+    window = pd.Timedelta(minutes=window_minutes)
+    rows = []
+    for text_value, group in non_rt.groupby("message_normalizer"):
+        if group["Author"].nunique() < min_authors:
+            continue
+
+        group = group.sort_values("Date")
+        dates = group["Date"].tolist()
+        authors = group["Author"].tolist()
+
+        best_n_authors = 0
+        best_n_posts = 0
+        best_start = None
+
+        # For every post's timestamp as a candidate window start, count
+        # distinct authors among posts within [start, start + window).
+        for i, start in enumerate(dates):
+            end = start + window
+            in_window_authors = set()
+            n_posts_in_window = 0
+            for j in range(i, len(dates)):
+                if dates[j] >= end:
+                    break
+                in_window_authors.add(authors[j])
+                n_posts_in_window += 1
+            n_authors_in_window = len(in_window_authors)
+            if n_authors_in_window > best_n_authors:
+                best_n_authors = n_authors_in_window
+                best_n_posts = n_posts_in_window
+                best_start = start
+
+        if best_n_authors >= min_authors:
+            rows.append(
+                {
+                    "text": text_value[:200],
+                    "window_start": best_start,
+                    "n_authors_in_window": best_n_authors,
+                    "n_posts_in_window": best_n_posts,
+                }
+            )
+
+    result = pd.DataFrame(rows, columns=columns)
+    if len(result) == 0:
+        return pd.DataFrame(columns=columns)
+
+    return result.sort_values("n_authors_in_window", ascending=False).reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------
+# Axe 5 : Sémantique (sentiment, agressivité)
+# ---------------------------------------------------------------------------
+
+
+def sentiment_timeline(df: pd.DataFrame, granularity: str = "D") -> pd.DataFrame:
+    """Per-period sentiment counts and shares.
+
+    Args:
+        df: corpus DataFrame (must have ``Date`` and ``Sentiment`` columns).
+        granularity: pandas resample rule, e.g. "D" (day) or "h" (hour).
+
+    Returns:
+        DataFrame indexed by the resampled period, with integer count
+        columns ``negative``, ``neutral``, ``positive`` (0 where absent from
+        a period) and matching share columns ``negative_share``,
+        ``neutral_share``, ``positive_share`` (each period's counts divided
+        by that period's total posts, rounded to 3 decimals; 0.0 for empty
+        periods).
+    """
+    sentiments = ["negative", "neutral", "positive"]
+    data = df.set_index("Date")
+
+    counts = (
+        data.groupby([pd.Grouper(freq=granularity), "Sentiment"])
+        .size()
+        .unstack(fill_value=0)
+    )
+    for s in sentiments:
+        if s not in counts.columns:
+            counts[s] = 0
+    counts = counts[sentiments].astype(int)
+
+    totals = counts.sum(axis=1)
+    shares = counts.div(totals.replace(0, pd.NA), axis=0).fillna(0.0).round(3)
+    shares.columns = [f"{s}_share" for s in sentiments]
+
+    result = pd.concat([counts, shares], axis=1)
+    return result
+
+
+# Manually curated lexicon of hostile/aggressive vocabulary, built by reading
+# samples of negative-sentiment, non-RETWEET posts in this corpus (insults,
+# calls for resignation/dismissal, threats, and the "honte"/scandale
+# register). All entries are lowercase and accent-free to match
+# ``message_normalizer``'s normalization. This is a manual, subjective
+# lexicon tuned to this corpus, not a general-purpose toxicity detector —
+# see outputs/findings/semantique.md for the method and its limits.
+AGGRESSIVE_TERMS: list[str] = [
+    # Appels à la démission / au licenciement
+    "demission",
+    r"\bvire\b",
+    "virer",
+    r"\bdegage\b",
+    "degager",
+    # Menaces
+    "menace",
+    r"\btuer\b",
+    r"\bcrever\b",
+    # Insultes directes
+    "salope",
+    "pute",
+    "connasse",
+    "abruti",
+    "debile",
+    "merde",
+    "conne",
+    r"\bcon\b",
+    "idiote",
+    "idiot",
+    "pourriture",
+    "ordure",
+    "vermine",
+    "parasite",
+    "cancer",
+    "nazi",
+    "facho",
+    # Lexique de la honte / du scandale
+    "honte",
+    "pathetique",
+    "ridicule",
+    "minable",
+    "hypocrite",
+    "mytho",
+    "menteuse",
+]
+
+
+def aggressiveness_timeline(df: pd.DataFrame, granularity: str = "D") -> pd.DataFrame:
+    """Per-period share of posts containing at least one aggressive term.
+
+    A post is flagged "aggressive" if its ``message_normalizer`` contains at
+    least one entry from ``AGGRESSIVE_TERMS`` (plain substring match, except
+    entries starting with ``\\b`` which are matched as a word-boundary
+    regex — same convention as ``NARRATIVES``).
+
+    Args:
+        df: corpus DataFrame.
+        granularity: pandas resample rule, e.g. "D" (day) or "h" (hour).
+
+    Returns:
+        DataFrame indexed by the resampled period, with columns:
+            n_posts: total posts in the period.
+            n_aggressive: posts matching >= 1 aggressive term.
+            share: n_aggressive / n_posts, rounded to 3 decimals (0.0 for
+                empty periods).
+    """
+    text = df["message_normalizer"].fillna("")
+
+    is_aggressive = pd.Series(False, index=df.index)
+    for term in AGGRESSIVE_TERMS:
+        is_regex = term.startswith(r"\b")
+        is_aggressive = is_aggressive | text.str.contains(term, regex=is_regex, na=False)
+
+    data = df.set_index("Date").copy()
+    data["_is_aggressive"] = is_aggressive.values
+
+    grouped = data.resample(granularity)
+    n_posts = grouped.size()
+    n_aggressive = grouped["_is_aggressive"].sum().astype(int)
+
+    result = pd.DataFrame({"n_posts": n_posts.astype(int), "n_aggressive": n_aggressive})
+    result["share"] = (
+        (result["n_aggressive"] / result["n_posts"].replace(0, pd.NA))
+        .fillna(0.0)
+        .round(3)
+    )
+    return result
+
+
+def sentiment_by_narrative(df: pd.DataFrame) -> pd.DataFrame:
+    """Crosstab of narrative x Sentiment counts, plus negative share.
+
+    Args:
+        df: corpus DataFrame (untagged — ``tag_narratives`` is called
+            internally).
+
+    Returns:
+        DataFrame with one row per narrative (``NARRATIVES`` keys, plus
+        "aucun", in that order) and columns:
+            narrative: the narrative name (without the ``narr_`` prefix).
+            negative: count of posts matching this narrative with
+                Sentiment == "negative".
+            neutral: same, Sentiment == "neutral".
+            positive: same, Sentiment == "positive".
+            negative_share: negative / (negative + neutral + positive),
+                rounded to 3 decimals (0.0 if the narrative has no posts).
+    """
+    tagged = tag_narratives(df)
+    narrative_names = list(NARRATIVES.keys()) + ["aucun"]
+
+    rows = []
+    for name in narrative_names:
+        subset = tagged[tagged[f"narr_{name}"]]
+        counts = subset["Sentiment"].value_counts()
+        negative = int(counts.get("negative", 0))
+        neutral = int(counts.get("neutral", 0))
+        positive = int(counts.get("positive", 0))
+        total = negative + neutral + positive
+        negative_share = round(negative / total, 3) if total else 0.0
+        rows.append(
+            {
+                "narrative": name,
+                "negative": negative,
+                "neutral": neutral,
+                "positive": positive,
+                "negative_share": negative_share,
+            }
+        )
+
+    return pd.DataFrame(rows)
