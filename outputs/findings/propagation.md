@@ -6,7 +6,8 @@
 
 - **Pic du 27 mars : 7 303 posts en une journée**, contre une moyenne de ~27 posts/jour sur la baseline pré-crise (19–25 mars) — soit environ **×270 le volume habituel**.
 - **Doublé explosion 26–27 mars : 6 775 + 7 303 = 14 078 posts**, ~40 % du corpus total en 48 h.
-- **Croissance J-1 → pic (26 → 27 mars) : ×1,1** (`growth_factor_24h`) — le pic n'est pas le jour du communiqué mais le lendemain, quand l'amplification (retweets, reprises médias) dépasse la réaction à chaud.
+- **Ignition en 24 h (25 → 26 mars) : ×356** (`explosion_factor_24h`, de 19 à 6 775 posts) — le vrai déclenchement de la crise : le passage de la baseline au raz-de-marée en une seule journée.
+- **Croissance J-1 → pic (26 → 27 mars) : ×1,1** (`growth_factor_24h`) — le pic n'est pas le jour du communiqué mais le lendemain, quand l'amplification (retweets, reprises médias) dépasse la réaction à chaud. Ce ×1,1 compare deux journées déjà en pleine explosion ; à ne pas confondre avec l'ignition ×356 ci-dessus.
 - **Demi-vie de la crise : 3 jours** — le volume journalier repasse sous 50 % du pic (< 3 652 posts) dès le 30 mars, malgré un rebond partiel le 29 mars (4 932 posts).
 - **86 % du volume total est du retweet** (30 368/35 396 lignes) : la crise se propage par amplification, pas par création de contenu — cohérent avec seulement 671 posts ORIGINAL (2 %) sur toute la période.
 

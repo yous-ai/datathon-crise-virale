@@ -102,6 +102,12 @@ def top_retweeted_authors(df: pd.DataFrame, n: int = 20) -> pd.DataFrame:
     return grouped.head(n).reset_index(drop=True)
 
 
+# Minimum daily volume for a day to qualify as the crisis "explosion" day,
+# so early low-traffic noise (e.g. 2 -> 94 posts) cannot outrank the real
+# viral break-out by ratio alone.
+EXPLOSION_MIN_VOLUME = 1000
+
+
 def crisis_metrics(df: pd.DataFrame) -> dict:
     """Headline propagation metrics for the whole corpus.
 
@@ -111,7 +117,16 @@ def crisis_metrics(df: pd.DataFrame) -> dict:
             peak_day: date (str, "YYYY-MM-DD") of highest daily volume.
             peak_volume: post count on peak_day (int).
             growth_factor_24h: peak_volume / previous-day volume, rounded
-                to 1 decimal (None if there is no previous day).
+                to 1 decimal (None if there is no previous day). NB: this
+                compares the peak day to the day before it; when the crisis
+                already exploded a day earlier, this value is small and
+                near 1 — see explosion_day/explosion_factor_24h for the
+                real ignition.
+            explosion_day: date (str) with the largest day-over-day jump
+                among substantial days (>= EXPLOSION_MIN_VOLUME posts) —
+                i.e. the day the crisis actually broke.
+            explosion_factor_24h: that day's volume / previous-day volume,
+                rounded to 1 decimal.
             half_life_days: number of days from peak_day until daily
                 volume first drops below 50% of peak_volume (None if it
                 never does within the observed period).
@@ -127,6 +142,25 @@ def crisis_metrics(df: pd.DataFrame) -> dict:
     if prev_day in daily.index and daily.loc[prev_day] > 0:
         growth_factor_24h = round(peak_volume / daily.loc[prev_day], 1)
 
+    # Real ignition: among days that reach a substantial volume, the one
+    # with the largest jump versus the previous day. This captures the
+    # crisis breaking out (baseline -> first viral day), which the
+    # peak-vs-previous-day ratio above misses when the peak lands a day
+    # after the explosion.
+    explosion_day = None
+    explosion_factor_24h = None
+    for day, vol in daily.items():
+        if vol < EXPLOSION_MIN_VOLUME:
+            continue
+        prev = day - pd.Timedelta(days=1)
+        if prev in daily.index and daily.loc[prev] > 0:
+            factor = vol / daily.loc[prev]
+            if explosion_factor_24h is None or factor > explosion_factor_24h:
+                explosion_factor_24h = factor
+                explosion_day = day
+    if explosion_factor_24h is not None:
+        explosion_factor_24h = round(explosion_factor_24h, 1)
+
     half_life_days = None
     after_peak = daily[daily.index > peak_day]
     below_half = after_peak[after_peak < peak_volume * 0.5]
@@ -138,6 +172,10 @@ def crisis_metrics(df: pd.DataFrame) -> dict:
         "peak_day": peak_day.strftime("%Y-%m-%d"),
         "peak_volume": peak_volume,
         "growth_factor_24h": growth_factor_24h,
+        "explosion_day": (
+            explosion_day.strftime("%Y-%m-%d") if explosion_day is not None else None
+        ),
+        "explosion_factor_24h": explosion_factor_24h,
         "half_life_days": half_life_days,
     }
 

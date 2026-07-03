@@ -22,6 +22,10 @@ def test_crisis_metrics_peak_day():
     # 2026-03-26 (6775 posts).
     assert metrics["peak_day"] == "2026-03-27"
     assert metrics["peak_volume"] == 7303
+    # Real ignition is 25 -> 26 mars (19 -> 6775 posts), not the peak-day
+    # ratio, which only compares two already-exploded days.
+    assert metrics["explosion_day"] == "2026-03-26"
+    assert metrics["explosion_factor_24h"] > 100
 
 
 def test_original_posts_row_count():

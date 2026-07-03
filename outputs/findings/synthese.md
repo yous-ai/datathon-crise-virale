@@ -16,7 +16,7 @@
 
 ## 3 chiffres clés
 
-**×270** — Le volume du 27 mars (7 303 posts) est environ 270 fois supérieur à la moyenne pré-crise (~27 posts/jour). Ce chiffre à lui seul dit l'ampleur de la bascule : une crise qui part de zéro bruit médiatique et sature les réseaux en 24 heures.
+**×356 en 24 h** — Le 26 mars, le volume passe de 19 posts (la veille) à 6 775, soit une ignition ×356 en une seule journée (`explosion_factor_24h`). Le pic absolu est atteint le lendemain (7 303 posts le 27 mars, ~×270 la moyenne pré-crise), mais c'est bien le 26 que la crise bascule de zéro bruit à la saturation.
 
 **86 %** — 86 % du volume total du corpus est du retweet (30 368/35 396 lignes), contre seulement 2 % de contenu original (671 posts). La crise se raconte par amplification massive d'un petit nombre de messages sources, pas par la production de discours nouveau.
 
@@ -24,7 +24,7 @@
 
 ## Lecture pour le CNC
 
-- Les données montrent que le pic d'amplification (27 mars, ×1,1 par rapport au 26 mars) survient le lendemain du communiqué officiel, et non le jour même : le communiqué confirme et amplifie la polémique plutôt qu'il ne la déclenche seul.
+- Les données montrent que l'ignition a lieu le 26 mars (×356 en 24 h) mais que le pic d'amplification survient le lendemain (27 mars) : le communiqué officiel confirme et amplifie la polémique plutôt qu'il ne la déclenche seul, et la fenêtre de réaction utile se joue en heures, pas en jours.
 - Les données montrent une demi-vie de crise de 3 jours (retour sous 50 % du pic dès le 30 mars) après le pic initial, ce qui indique une décrue rapide en l'absence de nouvel événement déclencheur.
 - Les données montrent qu'une décision institutionnelle ultérieure et distincte — la suspension du fonds le 8 avril — relance mécaniquement le volume et la négativité (2e vague, ~2 504 posts sur 3 jours), avec une signature narrative propre dominée par `suspension_fonds` et un regain du narratif de harcèlement.
 - Les données montrent que le narratif `copinage_favoritisme` prend l'ascendant sur `censure_discrimination` entre l'étincelle et le pic, avant qu'un débat plus générique sur le financement (`argent_public`) ne domine la décrue : les registres de contestation évoluent dans le temps plutôt que de rester fixes.
