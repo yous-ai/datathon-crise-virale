@@ -7,6 +7,8 @@ python-dotenv
 langchain
 langchain-anthropic
 langchain-google-genai
+langchain-groq
+langchain-openai
 langgraph
 python-pptx
 pytest

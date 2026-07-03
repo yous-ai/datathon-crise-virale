@@ -46,7 +46,7 @@ français (pas de traceback) et se termine proprement.
 | **Modèle** | Le LLM, choisi dynamiquement par `get_llm()` selon la clé présente dans `.env` (Anthropic, Google, Groq ou OpenAI). |
 | **Outils** | 10 fonctions `@tool` dans `src/agent.py`, qui enveloppent les fonctions pures de `src/analysis.py` (volume, comptes, narratifs, sentiment, agressivité, coordination, recherche de messages). |
 | **Instructions** | La constante `SYSTEM_PROMPT` : rôle, règle anti-hallucination, ton neutre, format de brief attendu. |
-| **Mémoire** | Le corpus lui-même, chargé une fois via `load_corpus()` et mis en cache au niveau module (`_df()`) ; l'historique de conversation est géré par le graphe LangGraph (`create_react_agent`). |
+| **Mémoire** | Le corpus lui-même, chargé une fois via `load_corpus()` et mis en cache au niveau module (`_df()`) ; l'historique de conversation est géré par le graphe LangGraph (`create_agent`). |
 
 ## Anti-hallucination
 
