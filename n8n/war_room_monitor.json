@@ -29,13 +29,13 @@
       "parameters": {
         "options": {}
       },
-      "id": "gemini-model-1",
-      "name": "Modèle Gemini (clé API gratuite)",
-      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "id": "groq-model-1",
+      "name": "Modèle Groq (clé API gratuite)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
       "typeVersion": 1,
       "position": [460, 520],
       "notesInFlow": true,
-      "notes": "Branchez ici votre clé Google Gemini (gratuite : aistudio.google.com). Pour Groq/OpenAI, remplacez ce noeud par le modèle correspondant."
+      "notes": "Branchez ici votre clé Groq (gratuite : console.groq.com/keys). Pour Gemini/OpenAI, remplacez ce noeud par le modèle correspondant."
     }
   ],
   "connections": {
@@ -50,7 +50,7 @@
         ]
       ]
     },
-    "Modèle Gemini (clé API gratuite)": {
+    "Modèle Groq (clé API gratuite)": {
       "ai_languageModel": [
         [
           {

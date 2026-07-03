@@ -20,9 +20,9 @@ tweets et résumer le narratif dominant").
 
 1. Créez un compte sur https://app.n8n.cloud (essai gratuit 14 j, sans carte).
 2. Dans n8n : menu **⋮ → Import from File** → choisissez `n8n/war_room_monitor.json`.
-3. Ouvrez le nœud **« Modèle Gemini (clé API gratuite) »** et ajoutez vos identifiants :
-   - Clé Gemini gratuite : https://aistudio.google.com/apikey
-   - (Alternative : supprimez ce nœud, ajoutez un nœud **Groq Chat Model** ou **OpenAI Chat Model**
+3. Ouvrez le nœud **« Modèle Groq (clé API gratuite) »** et ajoutez vos identifiants :
+   - Clé Groq gratuite : https://console.groq.com/keys
+   - (Alternative : supprimez ce nœud, ajoutez un nœud **Google Gemini Chat Model** ou **OpenAI Chat Model**
      et reliez sa sortie `ai_languageModel` à l'agent.)
 4. Cliquez **Open Chat** (ou activez le workflow) et posez vos questions.
 
